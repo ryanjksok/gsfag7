@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Game</title>
+<style>
+html, body { height: 100%; margin: 0; background: #0b0a16; color: #fff6dc; font-family: 'Arial Narrow', Arial, sans-serif; }
+body { display: flex; align-items: center; justify-content: center; }
+.box { width: 22em; text-align: center; font-size: 4vh; }
+.dots { height: 1.6em; font-size: 1.6em; letter-spacing: .3em; color: #ffc83d; }
+.pad { display: flex; flex-wrap: wrap; }
+.pad button { width: 31.33%; margin: 1%; padding: .5em 0; font: inherit; font-size: 1.5em; font-weight: bold; color: #fff; background: #1b1638; border: .08em solid #ffc83d; border-radius: .3em; cursor: pointer; }
+.pad button:focus { outline: .15em solid #19e3ff; }
+p { margin: .6em 0; min-height: 1.3em; }
+</style>
+</head>
+<body>
+<div class="box" id="box" style="display:none">
+  <p>ENTER PIN</p>
+  <div class="dots" id="dots"></div>
+  <div class="pad" id="pad"></div>
+  <p id="note"></p>
+</div>
+<script>
+(function () {
+  var PACK = null;   // { salt, iv, iter, data } — 켤 때마다 새로 받는다
+  var KEY = 'slot777.pin', pin = '', busy = false;
+  var box = document.getElementById('box'), dots = document.getElementById('dots'), note = document.getElementById('note');
+  function bytes(b64) { var s = atob(b64), a = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; }
+  function saved() { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+  function unlock(p, quiet) {
+    if (!window.crypto || !crypto.subtle) { box.style.display = ''; note.textContent = 'THIS SCREEN CANNOT OPEN THE LOCK'; return; }
+    busy = true;
+    var enc = [], i;
+    for (i = 0; i < p.length; i++) enc.push(p.charCodeAt(i));
+    crypto.subtle.importKey('raw', new Uint8Array(enc), { name: 'PBKDF2' }, false, ['deriveKey']).then(function (k) {
+      return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: bytes(PACK.salt), iterations: PACK.iter, hash: 'SHA-256' }, k, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    }).then(function (k) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(PACK.iv) }, k, bytes(PACK.data));
+    }).then(function (buf) {
+      try { localStorage.setItem(KEY, p); } catch (e) {}
+      var html = new TextDecoder('utf-8').decode(new Uint8Array(buf));
+      document.open(); document.write(html); document.close();
+    }, function () {
+      busy = false; pin = ''; dots.textContent = '';
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      box.style.display = '';
+      note.textContent = quiet ? '' : 'WRONG PIN — TRY AGAIN';
+    });
+  }
+  function press(d) {
+    if (busy || !PACK) return;
+    if (d === '<') pin = pin.slice(0, -1); else pin += d;
+    note.textContent = '';
+    dots.textContent = pin.replace(/./g, '\u25CF');
+    if (pin.length === 6) unlock(pin, false);
+  }
+  var keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '<', '0'];
+  for (var i = 0; i < keys.length; i++) (function (d) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = d === '<' ? '\u2190' : d;
+    b.onclick = function () { press(d); };
+    document.getElementById('pad').appendChild(b);
+  })(keys[i]);
+  document.onkeydown = function (e) {
+    var c = e.keyCode;
+    if (c >= 48 && c <= 57) press(String(c - 48));
+    else if (c >= 96 && c <= 105) press(String(c - 96));
+    else if (c === 8) press('<');
+  };
+  // 잠긴 게임을 새로 받는다 (주소 끝에 시각을 붙여 옛것을 다시 쓰지 않게). 안 받아지면 3초 뒤에 다시.
+  function fetchPack() {
+    var x = new XMLHttpRequest();
+    x.open('GET', 'game.json?' + new Date().getTime(), true);
+    x.onload = function () {
+      try { PACK = JSON.parse(x.responseText); } catch (e) { PACK = null; }
+      if (!PACK || !PACK.data) return again();
+      note.textContent = '';
+      var old = saved();
+      if (old) unlock(old, true); else { box.style.display = ''; document.querySelector('#pad button').focus(); }   // 리모컨 방향 단추로 바로 고를 수 있게
+    };
+    x.onerror = again;
+    x.send();
+  }
+  function again() { box.style.display = ''; note.textContent = 'NO INTERNET — TRYING AGAIN…'; setTimeout(fetchPack, 3000); }
+  fetchPack();
+})();
+</script>
+</body>
+</html>
